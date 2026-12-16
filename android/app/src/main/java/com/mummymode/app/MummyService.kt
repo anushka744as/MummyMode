@@ -170,7 +170,7 @@ class MummyService : Service() {
 
     /** Mummy gets angrier: 1-2 calm, 3-4 chappal, 5+ papa. */
     private fun angerLine(count: Int) = when {
-        count >= 5 -> "PAPA KO\nBULAOON?"
+        count >= 5 -> "PAPA AA\nGAYE HAIN."
         count >= 3 -> "CHAPPAL KAHAN\nHAI MERI?!"
         else -> "Beta, so ja."
     }
@@ -182,6 +182,7 @@ class MummyService : Service() {
     }
 
     private fun showOverlay(count: Int, pkg: String) {
+        val papa = count >= 5 // Papa takes over from the 5th catch
         val dm = resources.displayMetrics
         val cream = 0xFFFFF3E6.toInt()
         val amber = 0xFFF59E0B.toInt()
@@ -190,28 +191,44 @@ class MummyService : Service() {
 
         // top: mom's photo (mom.jpg), or the app art if the file isn't there yet
         val photoH = (dm.heightPixels * 0.75f).toInt()
+        var papaPlaceholder = false
         val photo = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
         try {
-            val uploaded = java.io.File(filesDir, "mom.jpg")
+            val name = if (papa) "papa.jpg" else "mom.jpg"
+            val uploaded = java.io.File(filesDir, name)
             val bmp = if (uploaded.exists()) BitmapFactory.decodeFile(uploaded.path)
-            else assets.open("mom.jpg").use { BitmapFactory.decodeStream(it) }
+            else assets.open(name).use { BitmapFactory.decodeStream(it) }
             photo.setImageBitmap(bmp ?: throw IllegalStateException("bad photo"))
         } catch (_: Exception) {
-            photo.setBackgroundColor(amber)
-            photo.setImageResource(R.drawable.ic_launcher_foreground)
-            photo.scaleType = ImageView.ScaleType.FIT_CENTER
+            if (papa) {
+                // no papa photo yet: big angry placeholder
+                photo.setImageDrawable(null)
+                photo.setBackgroundColor(0xFF7F1D1D.toInt())
+                papaPlaceholder = true
+            } else {
+                photo.setBackgroundColor(amber)
+                photo.setImageResource(R.drawable.ic_launcher_foreground)
+                photo.scaleType = ImageView.ScaleType.FIT_CENTER
+            }
         }
         root.addView(photo, FrameLayout.LayoutParams(-1, photoH, Gravity.TOP))
+        if (papaPlaceholder) {
+            root.addView(TextView(this).apply {
+                text = "\uD83D\uDE20\n\uD83D\uDC68"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 96f)
+            }, FrameLayout.LayoutParams(-1, photoH, Gravity.TOP))
+        }
 
         // red "MUMMY IS SPEAKING" pill
         root.addView(
             TextView(this).apply {
-                text = "\uD83D\uDD0A  MUMMY IS SPEAKING"
+                text = if (papa) "\uD83D\uDD0A  PAPA IS SPEAKING" else "\uD83D\uDD0A  MUMMY IS SPEAKING"
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 typeface = Typeface.DEFAULT_BOLD
                 letterSpacing = 0.06f
-                background = pill(0xFFB91C1C.toInt(), 30)
+                background = pill(if (papa) 0xFF3B0A0A.toInt() else 0xFFB91C1C.toInt(), 30)
                 setPadding(dp(18), dp(12), dp(20), dp(12))
             },
             FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
@@ -251,14 +268,15 @@ class MummyService : Service() {
             setLineSpacing(0f, 0.95f)
         })
         sheet.addView(TextView(this).apply {
-            text = "${roast(pkg)} Kal office hai, phone rakh aur so ja."
+            text = if (papa) "Mummy ne bola tha. Ab Papa bol rahe hain. Phone rakh, seedha so ja."
+            else "${roast(pkg)} Kal office hai, phone rakh aur so ja."
             setTextColor(0xFFF3D9C0.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             setPadding(0, dp(8), 0, dp(18))
         })
         // Button 1: closes the overlay and goes home
         sheet.addView(Button(this).apply {
-            text = "Theek hai mummy, so raha hoon"
+            text = if (papa) "Theek hai papa, so raha hoon" else "Theek hai mummy, so raha hoon"
             isAllCaps = false
             stateListAnimator = null
             setTextColor(dark)
@@ -310,28 +328,34 @@ class MummyService : Service() {
         wm.addView(root, lp)
         overlay = root
         root.requestFocus()
-        playVoice()
+        playVoice(papa)
     }
 
-    private fun playVoice() {
+    private fun playVoice(papa: Boolean) {
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
         savedVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
         am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
         try {
-            assets.openFd("mummy_voice.mp3").use { fd ->
-                player = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
-                    setVolume(1f, 1f)
-                    isLooping = true
-                    prepare()
-                    start()
+            val uploaded = java.io.File(filesDir, if (papa) "papa_voice" else "mom_voice")
+                .takeIf { it.exists() }
+                ?: if (papa) java.io.File(filesDir, "mom_voice").takeIf { it.exists() } else null
+            player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                if (uploaded != null) {
+                    setDataSource(uploaded.path)
+                } else {
+                    val file = if (papa && assets.list("")?.contains("papa_voice.mp3") == true) "papa_voice.mp3" else "mummy_voice.mp3"
+                    assets.openFd(file).use { fd -> setDataSource(fd.fileDescriptor, fd.startOffset, fd.length) }
                 }
+                setVolume(1f, 1f)
+                isLooping = true
+                prepare()
+                start()
             }
         } catch (_: Exception) {
         }

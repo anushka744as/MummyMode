@@ -39,6 +39,9 @@ type Settings = {
   endMin: number;
   blocked: string[];
   photoUri: string | null;
+  papaPhotoUri: string | null;
+  momVoice: boolean;
+  papaVoice: boolean;
   todayCount: number;
   history: {day: string; count: number}[];
   hasUsage: boolean;
@@ -129,21 +132,87 @@ export default function App() {
   const iconOf = (pkg: string) => apps?.find(a => a.pkg === pkg)?.icon;
   const shown = (apps ?? []).filter(a => a.label.toLowerCase().includes(query.trim().toLowerCase()));
 
-  const uploadPhoto = async () => {
+  const uploadPhoto = async (who: 'mom' | 'papa') => {
     try {
-      if (await MummyModule.pickPhoto()) {
+      if (await MummyModule.pickPhoto(who)) {
         await load();
-        ToastAndroid.show('Mummy ki photo set ho gayi!', ToastAndroid.SHORT);
+        ToastAndroid.show(who === 'papa' ? 'Papa ki photo set ho gayi!' : 'Mummy ki photo set ho gayi!', ToastAndroid.SHORT);
       }
     } catch {
       ToastAndroid.show('Could not use that photo', ToastAndroid.LONG);
     }
   };
 
-  const removePhoto = async () => {
-    MummyModule.removePhoto();
+  const removePhoto = async (who: 'mom' | 'papa') => {
+    MummyModule.removePhoto(who);
     await load();
   };
+
+  const uploadVoice = async (who: 'mom' | 'papa') => {
+    try {
+      if (await MummyModule.pickVoice(who)) {
+        await load();
+        ToastAndroid.show('Awaaz set ho gayi!', ToastAndroid.SHORT);
+      }
+    } catch {
+      ToastAndroid.show("Couldn't use that file. Try an mp3 or m4a.", ToastAndroid.LONG);
+    }
+  };
+
+  const removeVoice = async (who: 'mom' | 'papa') => {
+    MummyModule.removeVoice(who);
+    await load();
+  };
+
+  const renderVoice = (who: 'mom' | 'papa', has: boolean, sub: string) => (
+    <View style={[styles.card, styles.row]}>
+      <View style={{flex: 1}}>
+        <Text style={styles.rowTitle}>{has ? 'Custom voice' : 'No voice yet'}</Text>
+        <Text style={styles.rowSub}>{has ? 'Plays on the overlay' : sub}</Text>
+      </View>
+      <View style={{gap: 8, alignItems: 'flex-end'}}>
+        <Pressable onPress={() => uploadVoice(who)} style={styles.smallBtn}>
+          <Text style={styles.smallBtnText}>{has ? 'Change' : 'Upload'}</Text>
+        </Pressable>
+        {has ? (
+          <View style={{flexDirection: 'row', gap: 16}}>
+            <Pressable onPress={() => MummyModule.testVoice(who)} hitSlop={8}>
+              <Text style={[styles.removeText, {color: C.amber}]}>Play / Stop</Text>
+            </Pressable>
+            <Pressable onPress={() => removeVoice(who)} hitSlop={8}>
+              <Text style={styles.removeText}>Remove</Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+
+  const renderPhoto = (who: 'mom' | 'papa', uri: string | null, sub: string) => (
+    <View style={[styles.card, styles.row]}>
+      {uri ? (
+        <Image source={{uri}} style={styles.thumb} />
+      ) : (
+        <View style={[styles.thumb, styles.thumbEmpty]}>
+          <Text style={styles.rowSub}>None</Text>
+        </View>
+      )}
+      <View style={{flex: 1}}>
+        <Text style={styles.rowTitle}>{uri ? 'Custom photo' : 'Default art'}</Text>
+        <Text style={styles.rowSub}>{sub}</Text>
+      </View>
+      <View style={{gap: 8, alignItems: 'flex-end'}}>
+        <Pressable onPress={() => uploadPhoto(who)} style={styles.smallBtn}>
+          <Text style={styles.smallBtnText}>{uri ? 'Change' : 'Upload'}</Text>
+        </Pressable>
+        {uri ? (
+          <Pressable onPress={() => removePhoto(who)} hitSlop={8}>
+            <Text style={styles.removeText}>Remove</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
 
   const preview = () => {
     if (!s.canOverlay) {
@@ -280,29 +349,16 @@ export default function App() {
         </View>
 
         <Label>Mummy's photo</Label>
-        <View style={[styles.card, styles.row]}>
-          {s.photoUri ? (
-            <Image source={{uri: s.photoUri}} style={styles.thumb} />
-          ) : (
-            <View style={[styles.thumb, styles.thumbEmpty]}>
-              <Text style={styles.rowSub}>None</Text>
-            </View>
-          )}
-          <View style={{flex: 1}}>
-            <Text style={styles.rowTitle}>{s.photoUri ? 'Custom photo' : 'Default art'}</Text>
-            <Text style={styles.rowSub}>Shown on the overlay</Text>
-          </View>
-          <View style={{gap: 8, alignItems: 'flex-end'}}>
-            <Pressable onPress={uploadPhoto} style={styles.smallBtn}>
-              <Text style={styles.smallBtnText}>{s.photoUri ? 'Change' : 'Upload'}</Text>
-            </Pressable>
-            {s.photoUri ? (
-              <Pressable onPress={removePhoto} hitSlop={8}>
-                <Text style={styles.removeText}>Remove</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
+        {renderPhoto('mom', s.photoUri, 'Shown on the overlay')}
+
+        <Label>Papa's photo (appears from the 5th catch)</Label>
+        {renderPhoto('papa', s.papaPhotoUri, 'Papa takes over when Mummy is ignored 5 times')}
+
+        <Label>Mummy's voice</Label>
+        {renderVoice('mom', s.momVoice, 'Upload an mp3 / m4a clip of Mummy')}
+
+        <Label>Papa's voice (falls back to Mummy's)</Label>
+        {renderVoice('papa', s.papaVoice, 'Optional: a clip of Papa')}
 
         <Pressable style={styles.preview} onPress={preview}>
           <Text style={styles.previewText}>Preview Mummy</Text>

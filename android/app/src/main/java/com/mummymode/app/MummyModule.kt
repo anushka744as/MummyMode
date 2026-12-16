@@ -28,14 +28,19 @@ class MummyModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
 
     private val prefs = Prefs(ctx)
     private var pickPromise: Promise? = null
-    private val photoFile get() = File(ctx.filesDir, "mom.jpg")
+    private var pickWho = "mom"
+    private var pickAudio = false
+    private var testPlayer: android.media.MediaPlayer? = null
+    private fun voiceFile(who: String) = File(ctx.filesDir, if (who == "papa") "papa_voice" else "mom_voice")
+    private fun photoFile(who: String) = File(ctx.filesDir, if (who == "papa") "papa.jpg" else "mom.jpg")
 
     init {
         ctx.addActivityEventListener(object : BaseActivityEventListener() {
             override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
-                if (requestCode != PICK_PHOTO) return
+                if (requestCode != PICK_PHOTO && requestCode != PICK_AUDIO) return
                 val promise = pickPromise ?: return
                 pickPromise = null
+                val who = pickWho
                 val uri = data?.data
                 if (resultCode != Activity.RESULT_OK || uri == null) {
                     promise.resolve(false)
@@ -43,7 +48,7 @@ class MummyModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
                 }
                 Thread {
                     try {
-                        savePhoto(uri)
+                        if (requestCode == PICK_AUDIO) saveVoice(uri, who) else savePhoto(uri, who)
                         promise.resolve(true)
                     } catch (e: Exception) {
                         promise.reject("SAVE_FAILED", e)
@@ -53,8 +58,27 @@ class MummyModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
         })
     }
 
+    /** Copy the chosen audio file into app storage as-is (MediaPlayer sniffs the format). */
+    private fun saveVoice(uri: Uri, who: String) {
+        val tmp = File(ctx.filesDir, "voice.tmp")
+        ctx.contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+        // make sure it really is playable before replacing the old one
+        val mp = android.media.MediaPlayer()
+        try {
+            mp.setDataSource(tmp.path)
+            mp.prepare()
+        } catch (e: Exception) {
+            tmp.delete()
+            throw IllegalStateException("Not a playable audio file")
+        } finally {
+            mp.release()
+        }
+        voiceFile(who).delete()
+        tmp.renameTo(voiceFile(who))
+    }
+
     /** Downscale (max 1600px), fix EXIF rotation, and store as mom.jpg in app storage. */
-    private fun savePhoto(uri: Uri) {
+    private fun savePhoto(uri: Uri, who: String) {
         val cr = ctx.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         cr.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -76,7 +100,7 @@ class MummyModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
             val m = Matrix().apply { postRotate(rotation); postScale(scale, scale) }
             bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
         }
-        photoFile.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        photoFile(who).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
     }
 
     override fun getName() = "MummyModule"
@@ -98,7 +122,12 @@ class MummyModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
         val arr = Arguments.createArray()
         prefs.blocked.forEach { arr.pushString(it) }
         map.putArray("blocked", arr)
-        map.putString("photoUri", if (photoFile.exists()) "file://${photoFile.path}?t=${photoFile.lastModified()}" else null)
+        for ((key, who) in listOf("photoUri" to "mom", "papaPhotoUri" to "papa")) {
+            val f = photoFile(who)
+            map.putString(key, if (f.exists()) "file://${f.path}?t=${f.lastModified()}" else null)
+        }
+        map.putBoolean("momVoice", voiceFile("mom").exists())
+        map.putBoolean("papaVoice", voiceFile("papa").exists())
         map.putInt("todayCount", prefs.catchesFor(prefs.nightKey()))
         val hist = Arguments.createArray()
         val dow = java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault())
@@ -169,16 +198,55 @@ class MummyModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
     }
 
     @ReactMethod
-    fun pickPhoto(promise: Promise) {
+    fun pickPhoto(who: String, promise: Promise) {
         val act = ctx.currentActivity ?: return promise.reject("NO_ACTIVITY", "No foreground activity")
         pickPromise = promise
+        pickWho = who
         val i = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
-        act.startActivityForResult(Intent.createChooser(i, "Choose mummy's photo"), PICK_PHOTO)
+        act.startActivityForResult(Intent.createChooser(i, if (who == "papa") "Choose papa's photo" else "Choose mummy's photo"), PICK_PHOTO)
     }
 
     @ReactMethod
-    fun removePhoto() {
-        photoFile.delete()
+    fun pickVoice(who: String, promise: Promise) {
+        val act = ctx.currentActivity ?: return promise.reject("NO_ACTIVITY", "No foreground activity")
+        pickPromise = promise
+        pickWho = who
+        val i = Intent(Intent.ACTION_GET_CONTENT).setType("audio/*").addCategory(Intent.CATEGORY_OPENABLE)
+        act.startActivityForResult(Intent.createChooser(i, "Choose the voice clip"), PICK_AUDIO)
+    }
+
+    @ReactMethod
+    fun removeVoice(who: String) {
+        stopTest()
+        voiceFile(who).delete()
+    }
+
+    private fun stopTest() {
+        testPlayer?.run { try { stop() } catch (_: Exception) {}; release() }
+        testPlayer = null
+    }
+
+    /** Plays the uploaded clip once on the normal media volume (tap again to stop). */
+    @ReactMethod
+    fun testVoice(who: String) {
+        if (testPlayer != null) { stopTest(); return }
+        val f = voiceFile(who)
+        if (!f.exists()) return
+        try {
+            testPlayer = android.media.MediaPlayer().apply {
+                setDataSource(f.path)
+                setOnCompletionListener { stopTest() }
+                prepare()
+                start()
+            }
+        } catch (_: Exception) {
+            stopTest()
+        }
+    }
+
+    @ReactMethod
+    fun removePhoto(who: String) {
+        photoFile(who).delete()
     }
 
     @ReactMethod
@@ -214,5 +282,6 @@ class MummyModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
 
     private companion object {
         const val PICK_PHOTO = 4242
+        const val PICK_AUDIO = 4243
     }
 }
