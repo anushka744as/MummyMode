@@ -1,0 +1,4 @@
+Put these two files in this folder:
+  mom.jpg
+  mummy_voice.mp3
+(exact names, lowercase). Then rebuild the app.
