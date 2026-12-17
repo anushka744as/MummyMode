@@ -35,6 +35,7 @@ const C = {
 type Settings = {
   enabled: boolean;
   testMode: boolean;
+  fakeCall: boolean;
   startMin: number;
   endMin: number;
   blocked: string[];
@@ -321,6 +322,22 @@ export default function App() {
             onValueChange={v => update({testMode: v})}
             trackColor={{false: C.line, true: '#7C4A03'}}
             thumbColor={s.testMode ? C.amber : C.muted}
+          />
+        </View>
+
+        <View style={[styles.card, styles.row, {marginTop: 12}]}>
+          <View style={{flex: 1}}>
+            <Text style={styles.rowTitle}>Mummy calls first</Text>
+            <Text style={styles.rowSub}>Fake incoming call before the overlay</Text>
+          </View>
+          <Switch
+            value={s.fakeCall}
+            onValueChange={v => {
+              setS({...s, fakeCall: v});
+              MummyModule.setFakeCall(v);
+            }}
+            trackColor={{false: C.line, true: '#7C4A03'}}
+            thumbColor={s.fakeCall ? C.amber : C.muted}
           />
         </View>
 

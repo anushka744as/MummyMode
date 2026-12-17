@@ -117,6 +117,7 @@ class MummyModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
         val map = Arguments.createMap()
         map.putBoolean("enabled", prefs.enabled)
         map.putBoolean("testMode", prefs.testMode)
+        map.putBoolean("fakeCall", prefs.fakeCall)
         map.putInt("startMin", prefs.startMin)
         map.putInt("endMin", prefs.endMin)
         val arr = Arguments.createArray()
@@ -151,6 +152,11 @@ class MummyModule(private val ctx: ReactApplicationContext) : ReactContextBaseJa
         prefs.startMin = startMin
         prefs.endMin = endMin
         prefs.blocked = (0 until blocked.size()).mapNotNull { blocked.getString(it) }
+    }
+
+    @ReactMethod
+    fun setFakeCall(on: Boolean) {
+        prefs.fakeCall = on
     }
 
     @ReactMethod

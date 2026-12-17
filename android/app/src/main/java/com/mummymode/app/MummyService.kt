@@ -49,6 +49,9 @@ class MummyService : Service() {
     private var overlay: View? = null
     private var player: MediaPlayer? = null
     private var savedVolume = -1
+    private var ringtone: android.media.Ringtone? = null
+    private var callPending = false // true while a fake call is ringing or waiting to ring again
+    private var missedCalls = 0
 
     private val tick = object : Runnable {
         override fun run() {
@@ -67,10 +70,10 @@ class MummyService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "PREVIEW" && overlay == null) {
+        if (intent?.action == "PREVIEW" && overlay == null && !callPending) {
             val n = prefs.nextPreview()
             val blocked = prefs.blocked
-            showOverlay(n, if (blocked.isEmpty()) "com.instagram.android" else blocked[(n - 1) % blocked.size])
+            trigger(n, if (blocked.isEmpty()) "com.instagram.android" else blocked[(n - 1) % blocked.size])
         }
         return START_STICKY
     }
@@ -78,7 +81,9 @@ class MummyService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        handler.removeCallbacks(tick)
+        callPending = false
+        handler.removeCallbacksAndMessages(null)
+        stopRinging()
         removeOverlay()
         super.onDestroy()
     }
@@ -108,11 +113,21 @@ class MummyService : Service() {
     private fun check() {
         if (!prefs.enabled) return // preview-only run: just keep the overlay up
         updateForegroundApp()
-        if (overlay != null) return
+        if (overlay != null || callPending) return
         if (currentApp !in prefs.blocked) return
         if (!prefs.testMode && !inTimeWindow()) return
         if (!android.provider.Settings.canDrawOverlays(this)) return
-        showOverlay(prefs.addCatch(), currentApp)
+        trigger(prefs.addCatch(), currentApp)
+    }
+
+    /** Mummy either rings first (fake call) or goes straight to the full-screen overlay. */
+    private fun trigger(count: Int, pkg: String) {
+        if (prefs.fakeCall) {
+            missedCalls = 0
+            showCall(count, pkg)
+        } else {
+            showOverlay(count, pkg)
+        }
     }
 
     /** Reads usage events since the last check; the latest "resumed" event is the foreground app. */
@@ -329,6 +344,159 @@ class MummyService : Service() {
         overlay = root
         root.requestFocus()
         playVoice(papa)
+    }
+
+
+    // ---------- fake incoming call ----------
+
+    private fun showCall(count: Int, pkg: String) {
+        callPending = true
+        val dm = resources.displayMetrics
+        val root = FrameLayout(this).apply { setBackgroundColor(0xFF10100F.toInt()) }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(96), dp(24), dp(48))
+        }
+        col.addView(TextView(this).apply {
+            text = if (missedCalls > 0) "Missed calls: $missedCalls" else "Incoming call"
+            setTextColor(if (missedCalls > 0) 0xFFF87171.toInt() else 0xFFBDBDBD.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            gravity = Gravity.CENTER
+        })
+        col.addView(TextView(this).apply {
+            text = "Mummy \u2764\uFE0F"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 40f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(8), 0, dp(4))
+            gravity = Gravity.CENTER
+        })
+        col.addView(TextView(this).apply {
+            text = "Mobile"
+            setTextColor(0xFFBDBDBD.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            gravity = Gravity.CENTER
+        })
+        val size = (dm.widthPixels * 0.5f).toInt()
+        val face = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, o: android.graphics.Outline) = o.setOval(0, 0, v.width, v.height)
+            }
+            val f = java.io.File(filesDir, "mom.jpg")
+            val bmp = if (f.exists()) BitmapFactory.decodeFile(f.path) else null
+            if (bmp != null) setImageBitmap(bmp) else {
+                setBackgroundColor(0xFFF59E0B.toInt())
+                setImageResource(R.drawable.ic_launcher_foreground)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+        }
+        col.addView(face, LinearLayout.LayoutParams(size, size).apply { topMargin = dp(40) })
+        root.addView(col, FrameLayout.LayoutParams(-1, -1))
+
+        fun circle(color: Int, symbol: String, label: String, onClick: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(TextView(context).apply {
+                text = symbol
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+                setOnClickListener { onClick() }
+            }, LinearLayout.LayoutParams(dp(72), dp(72)))
+            addView(TextView(context).apply {
+                text = label
+                setTextColor(0xFFBDBDBD.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(circle(0xFFDC2626.toInt(), "\u2715", "Decline") { declineCall(count, pkg) })
+            addView(View(context), LinearLayout.LayoutParams(dp(96), 1))
+            addView(circle(0xFF16A34A.toInt(), "\u2706", "Accept") { acceptCall(count, pkg) })
+        }
+        root.addView(buttons, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(96)
+        })
+        root.isFocusableInTouchMode = true
+        root.setOnKeyListener { _, code, _ -> code == KeyEvent.KEYCODE_BACK }
+
+        val lp = WindowManager.LayoutParams(
+            -1, -1,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            PixelFormat.OPAQUE
+        )
+        wm.addView(root, lp)
+        overlay = root
+        root.requestFocus()
+        startRinging()
+    }
+
+    private fun startRinging() {
+        try {
+            ringtone = android.media.RingtoneManager.getRingtone(
+                this, android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE)
+            ).apply {
+                if (Build.VERSION.SDK_INT >= 28) isLooping = true
+                play()
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val vib = if (Build.VERSION.SDK_INT >= 31)
+                (getSystemService(VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
+            else @Suppress("DEPRECATION") getSystemService(VIBRATOR_SERVICE) as android.os.Vibrator
+            vib.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 800, 600), 0))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopRinging() {
+        ringtone?.run { try { stop() } catch (_: Exception) {} }
+        ringtone = null
+        try {
+            val vib = if (Build.VERSION.SDK_INT >= 31)
+                (getSystemService(VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
+            else @Suppress("DEPRECATION") getSystemService(VIBRATOR_SERVICE) as android.os.Vibrator
+            vib.cancel()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun closeCallView() {
+        stopRinging()
+        overlay?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        overlay = null
+    }
+
+    /** Answering the call = here comes the full-screen Mummy (with her voice). */
+    private fun acceptCall(count: Int, pkg: String) {
+        closeCallView()
+        callPending = false
+        showOverlay(count, pkg)
+    }
+
+    /** Declining makes Mummy call back; the 3rd time she does not take no for an answer. */
+    private fun declineCall(count: Int, pkg: String) {
+        closeCallView()
+        missedCalls++
+        if (missedCalls >= 3) {
+            callPending = false
+            showOverlay(count, pkg)
+            return
+        }
+        handler.postDelayed({
+            if (callPending && overlay == null) showCall(count, pkg)
+        }, 4000)
     }
 
     private fun playVoice(papa: Boolean) {

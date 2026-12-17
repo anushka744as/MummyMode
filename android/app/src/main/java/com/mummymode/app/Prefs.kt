@@ -17,6 +17,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("testMode", false)
         set(v) = sp.edit().putBoolean("testMode", v).apply()
 
+    /** Mummy "rings" first with a fake incoming call before the overlay. */
+    var fakeCall: Boolean
+        get() = sp.getBoolean("fakeCall", true)
+        set(v) = sp.edit().putBoolean("fakeCall", v).apply()
+
     /** Minutes since midnight. Default 12:00 AM. */
     var startMin: Int
         get() = sp.getInt("startMin", 0)
